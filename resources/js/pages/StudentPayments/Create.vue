@@ -121,6 +121,9 @@ const props = defineProps<{
     enrolled_course_ids?: number[];
     /** 從繳費名單帶入，確認收款應對齊此金額 */
     roster_fee?: number | null;
+    /** 名單覆寫的折讓／優惠（重開編輯要帶回） */
+    roster_allowance?: number | null;
+    roster_fee_discount_id?: number | null;
     roster_period?: { start_year: number; start_month: number } | null;
     /** 名單編輯模式：可改科目／月份，存回名單不開帳 */
     roster_edit?: boolean;
@@ -257,14 +260,19 @@ const editBackHref = computed(() => {
 });
 
 const initialDiscountId = (): number | null => {
-    const id = props.edit?.fee_discount_id ?? null;
+    const id = props.edit?.fee_discount_id ?? props.roster_fee_discount_id ?? null;
 
     return id !== null && (props.fee_discounts ?? []).some((d) => d.id === id)
         ? id
         : null;
 };
 
-const allowance = ref(props.edit?.allowance ?? 0);
+const allowance = ref(
+    props.edit?.allowance ??
+        (props.roster_allowance != null && props.roster_allowance > 0
+            ? Number(props.roster_allowance)
+            : 0),
+);
 const selectedDiscountId = ref<number | null>(initialDiscountId());
 const receiptNo = ref(props.edit?.receipt_no ?? '');
 const startDate = ref(
@@ -670,7 +678,7 @@ const packageMonthBreakdown = computed((): MonthBreakdownRow[] => {
     return feeMonths.map((month, index) => {
         const monthly = baseMonthly + (index < remMonthly ? 1 : 0);
         const courses: MonthCourseLine[] = ids.map((id, courseIndex) => {
-            const s = props.subjects.find((x) => x.id === id);
+        const s = props.subjects.find((x) => x.id === id);
             const share = packageShareForCourse(monthly, courseIndex, n);
 
             return {
@@ -1258,7 +1266,7 @@ const calendarCourses = computed(() =>
             color: s.color,
             start_date: s.start_date ?? null,
             end_date: s.end_date ?? null,
-        })),
+    })),
 );
 
 const subjectCardStyle = (s: Subject, isSelected: boolean) => {
@@ -1774,7 +1782,7 @@ const toggleConsumable = (courseId: number) => {
 const halfState = (courseId: number, year: number, half: string) => {
     const key = halfKey(courseId, year, half);
 
-    return (
+        return (
         materialHalfState.value[key] ?? {
             checked: false,
             amount: 0,
@@ -1888,7 +1896,7 @@ return 0;
 return 0;
 }
 
-        return countSessionsForCourse(sessions.value, s.id) * s.material;
+    return countSessionsForCourse(sessions.value, s.id) * s.material;
     }
 
     return courseHalfAmount(s.id);
@@ -2524,6 +2532,7 @@ const submit = () => {
                 fee: grandTotal.value,
                 original_fee: rosterFee.value ?? grandTotal.value,
                 allowance: Number(allowance.value || 0),
+                fee_discount_id: selectedDiscountId.value,
                 note: '',
                 pay_cycle: payCycle.value,
                 course_ids: [...selected.value],
@@ -3330,7 +3339,7 @@ defineOptions({
                                                 }}
                                                 月
                                             </label>
-                                            <span
+                                    <span
                                                 v-if="half.note"
                                                 class="text-xs text-muted-foreground"
                                                 >{{ half.note }}</span
@@ -3363,9 +3372,9 @@ defineOptions({
                                                     half.periodLabel
                                                 }}</template>
                                             </span>
-                                        </li>
-                                    </ul>
-                                </div>
+                                </li>
+                            </ul>
+                        </div>
 
                                 <div
                                     v-for="row in consumableRows"
@@ -3521,7 +3530,7 @@ defineOptions({
                                                         row.subtotal.toLocaleString()
                                                     }}
                                                 </span>
-                                            </div>
+                            </div>
                                             <div
                                                 class="mt-1 flex justify-between gap-2 text-sm text-muted-foreground"
                                             >

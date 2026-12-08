@@ -525,18 +525,25 @@ final class PaymentRosterBuilder
                 $row['subjects_months'] = ($subjects === [] ? '—' : implode('、', $subjects)).'｜'.$row['period_label'];
             }
 
-            $mark = '名單已手動調整';
-            if (is_string($override->note) && trim($override->note) !== '') {
-                $mark .= '：'.trim($override->note);
-            }
             $existingNote = trim((string) ($row['note'] ?? ''));
-            // 去掉舊的「金額已手動調整」標記，改寫新標記
+            // 舊版會把「名單已手動調整」寫進備註；改由 fee_overridden 在畫面註記
             $existingNote = trim((string) preg_replace('/；?金額已手動調整(?:：[^；]*)?/u', '', $existingNote));
             $existingNote = trim((string) preg_replace('/；?名單已手動調整(?:：[^；]*)?/u', '', $existingNote));
-            $row['note'] = $existingNote === '' ? $mark : $existingNote.'；'.$mark;
+            $overrideNote = is_string($override->note) ? trim($override->note) : '';
+            if ($overrideNote !== '') {
+                $row['note'] = $existingNote === '' ? $overrideNote : $existingNote.'；'.$overrideNote;
+            } else {
+                $row['note'] = $existingNote;
+            }
 
             if (isset($row['notice']) && is_array($row['notice'])) {
                 $row['notice']['grand_total'] = $adjusted;
+                // 手動調整只改總額時，必須重攤各科明細，否則繳費條明細加總會對不上合計
+                $row['notice']['subject_lines'] = self::alignNoticeSubjectLines(
+                    is_array($row['notice']['subject_lines'] ?? null) ? $row['notice']['subject_lines'] : [],
+                    $adjusted,
+                    is_array($row['subject_marks'] ?? null) ? $row['subject_marks'] : [],
+                );
                 if (isset($row['subjects_label'])) {
                     $row['notice']['subjects_label'] = $row['subjects_label'];
                 }
@@ -561,6 +568,81 @@ final class PaymentRosterBuilder
         unset($row);
 
         return $rows;
+    }
+
+    /**
+     * 將繳費條各科金額按比例（或均分）對齊手動調整後總額。
+     *
+     * @param  list<array<string, mixed>>  $lines
+     * @param  list<string>  $subjectNames
+     * @return list<array<string, mixed>>
+     */
+    private static function alignNoticeSubjectLines(array $lines, int $targetTotal, array $subjectNames): array
+    {
+        $targetTotal = max(0, $targetTotal);
+
+        if ($lines === [] && $subjectNames !== []) {
+            $lines = array_map(
+                fn (string $name): array => [
+                    'name' => self::shortSubjectName($name),
+                    'preferential_total' => 0,
+                    'list_price' => 0,
+                    'material_charged' => 0,
+                    'material_semester' => 0,
+                ],
+                $subjectNames
+            );
+        }
+
+        if ($lines === []) {
+            return [[
+                'name' => '課程',
+                'preferential_total' => $targetTotal,
+                'list_price' => 0,
+                'material_charged' => 0,
+                'material_semester' => 0,
+            ]];
+        }
+
+        $weights = [];
+        foreach ($lines as $i => $line) {
+            $weights[$i] = max(0, (int) ($line['preferential_total'] ?? 0));
+        }
+        $weightSum = array_sum($weights);
+        if ($weightSum <= 0) {
+            $n = count($lines);
+            $base = intdiv($targetTotal, $n);
+            $rem = $targetTotal % $n;
+            foreach ($lines as $i => &$line) {
+                $line['preferential_total'] = $base + ($i < $rem ? 1 : 0);
+                $line['material_charged'] = 0;
+            }
+            unset($line);
+
+            return array_values($lines);
+        }
+
+        $exacts = [];
+        foreach ($weights as $i => $weight) {
+            $exacts[$i] = $targetTotal * ($weight / $weightSum);
+        }
+        $allocated = EnrollmentPricing::allocateRoundedAmounts($exacts);
+
+        foreach ($lines as $i => &$line) {
+            $old = max(0, (int) ($line['preferential_total'] ?? 0));
+            $new = (int) ($allocated[$i] ?? 0);
+            $line['preferential_total'] = $new;
+            $oldMaterial = max(0, (int) ($line['material_charged'] ?? 0));
+            if ($old > 0 && $oldMaterial > 0) {
+                $scaled = (int) round($oldMaterial * ($new / $old));
+                $line['material_charged'] = min($new, max(0, $scaled));
+            } elseif ($new === 0) {
+                $line['material_charged'] = 0;
+            }
+        }
+        unset($line);
+
+        return array_values($lines);
     }
 
     private static function overrideKey(int $studentId, int $startYear, int $startMonth): string

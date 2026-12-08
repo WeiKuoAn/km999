@@ -98,7 +98,9 @@ final class PromotionCourses
                         'student_id' => $student->id,
                         'course_id' => $courseId,
                     ],
-                    []
+                    [
+                        'dropped_at' => now(),
+                    ]
                 );
             }
         }

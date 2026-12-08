@@ -20,6 +20,7 @@ class PaymentRosterOverride extends Model
         'fee',
         'original_fee',
         'allowance',
+        'fee_discount_id',
         'note',
         'updated_by_user_id',
     ];
@@ -37,6 +38,7 @@ class PaymentRosterOverride extends Model
             'fee' => 'integer',
             'original_fee' => 'integer',
             'allowance' => 'integer',
+            'fee_discount_id' => 'integer',
         ];
     }
 

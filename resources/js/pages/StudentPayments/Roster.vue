@@ -6,6 +6,7 @@ import ListPagination from '@/components/layout/ListPagination.vue';
 import MobileRecordCard from '@/components/layout/MobileRecordCard.vue';
 import MobileRecordField from '@/components/layout/MobileRecordField.vue';
 import PageHeader from '@/components/layout/PageHeader.vue';
+import { Badge } from '@/components/ui/badge';
 import { Button } from '@/components/ui/button';
 import {
     Dialog,
@@ -56,6 +57,7 @@ const props = defineProps<{
         q: string;
         grade_level_id?: string;
         period_start?: string;
+        manual_adjusted?: string;
         year?: string;
     };
 }>();
@@ -63,6 +65,7 @@ const props = defineProps<{
 const q = ref(props.filters.q ?? '');
 const gradeLevelId = ref(props.filters.grade_level_id ?? '');
 const periodStart = ref(props.filters.period_start ?? '');
+const manualAdjusted = ref(props.filters.manual_adjusted ?? '');
 
 watch(
     () => props.filters,
@@ -70,6 +73,7 @@ watch(
         q.value = filters.q ?? '';
         gradeLevelId.value = filters.grade_level_id ?? '';
         periodStart.value = filters.period_start ?? '';
+        manualAdjusted.value = filters.manual_adjusted ?? '';
     },
 );
 
@@ -79,6 +83,7 @@ watch(gradeLevelId, (id, previous) => {
         return;
     }
     periodStart.value = '';
+    manualAdjusted.value = '';
     router.get(
         '/payment-lists',
         {
@@ -203,6 +208,7 @@ const filterParams = () => ({
     q: q.value.trim() || undefined,
     grade_level_id: gradeLevelId.value || undefined,
     period_start: periodStart.value || undefined,
+    manual_adjusted: manualAdjusted.value || undefined,
 });
 
 const applyFilters = () => {
@@ -220,6 +226,7 @@ const listQuery = () => {
     if (q.value.trim()) params.set('q', q.value.trim());
     if (gradeLevelId.value) params.set('grade_level_id', gradeLevelId.value);
     if (periodStart.value) params.set('period_start', periodStart.value);
+    if (manualAdjusted.value) params.set('manual_adjusted', manualAdjusted.value);
     return params.toString();
 };
 
@@ -456,6 +463,20 @@ defineOptions({
                 <Label for="q">搜尋學生（選填）</Label>
                 <Input id="q" v-model="q" placeholder="學號或姓名" />
             </div>
+            <div class="grid gap-2 sm:w-44">
+                <Label for="manual_adjusted">手動調整</Label>
+                <select
+                    id="manual_adjusted"
+                    v-model="manualAdjusted"
+                    class="flex h-9 w-full rounded-md border border-input bg-transparent px-3 py-1 text-sm shadow-xs transition-colors focus-visible:outline-none focus-visible:ring-1 focus-visible:ring-ring disabled:opacity-50"
+                    :disabled="!canPreview"
+                    @change="applyFilters"
+                >
+                    <option value="">全部</option>
+                    <option value="1">僅手動調整</option>
+                    <option value="0">排除手動調整</option>
+                </select>
+            </div>
             <Button type="submit" :disabled="!canPreview">預覽名單</Button>
         </form>
 
@@ -464,6 +485,8 @@ defineOptions({
             class="mb-3 text-sm text-muted-foreground"
         >
             共 {{ total_count }} 位待繳
+            <span v-if="manualAdjusted === '1'">（僅手動調整）</span>
+            <span v-else-if="manualAdjusted === '0'">（已排除手動調整）</span>
         </p>
 
         <template v-if="!previewed">
@@ -481,7 +504,20 @@ defineOptions({
                     :key="`${row.student_id}-${row.start_year}-${row.start_month}`"
                     :title="row.student_name"
                     :subtitle="row.subjects_months"
+                    :class="
+                        row.fee_overridden
+                            ? 'border-amber-300 bg-amber-50/70'
+                            : undefined
+                    "
                 >
+                    <template v-if="row.fee_overridden" #badge>
+                        <Badge
+                            variant="outline"
+                            class="border-amber-400 bg-amber-100 text-amber-900"
+                        >
+                            手動調整
+                        </Badge>
+                    </template>
                     <MobileRecordField label="學號">{{
                         row.student_code ?? '—'
                     }}</MobileRecordField>
@@ -545,10 +581,24 @@ defineOptions({
                             v-for="row in rows.data"
                             :key="`${row.student_id}-${row.start_year}-${row.start_month}`"
                             class="border-b"
+                            :class="
+                                row.fee_overridden
+                                    ? 'bg-amber-50/80'
+                                    : undefined
+                            "
                         >
                             <td class="px-3 py-2.5">
-                                <div class="font-medium">
-                                    {{ row.student_name }}
+                                <div class="flex flex-wrap items-center gap-2">
+                                    <span class="font-medium">{{
+                                        row.student_name
+                                    }}</span>
+                                    <Badge
+                                        v-if="row.fee_overridden"
+                                        variant="outline"
+                                        class="border-amber-400 bg-amber-100 text-amber-900"
+                                    >
+                                        手動調整
+                                    </Badge>
                                 </div>
                                 <div class="text-xs text-muted-foreground">
                                     {{ row.student_code ?? '—' }}
@@ -572,7 +622,13 @@ defineOptions({
                                 {{ formatMoney(row.fee) }}
                             </td>
                             <td class="px-3 py-2.5 text-muted-foreground">
-                                {{ row.note || '—' }}
+                                <div
+                                    v-if="row.fee_overridden"
+                                    class="mb-1 text-xs font-medium text-amber-800"
+                                >
+                                    此筆已手動調整，收款前請再確認
+                                </div>
+                                {{ row.note || (row.fee_overridden ? '' : '—') }}
                             </td>
                             <td class="px-3 py-2.5">
                                 <div class="flex flex-nowrap items-center gap-2">

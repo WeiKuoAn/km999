@@ -257,6 +257,7 @@ class StudentPaymentController extends Controller
             'q' => ['nullable', 'string', 'max:255'],
             'grade_level_id' => ['nullable', 'integer', 'exists:grade_levels,id'],
             'period_start' => ['nullable', 'string', 'regex:/^(\d{4}-\d{1,2})$/'],
+            'manual_adjusted' => ['nullable', 'string', 'in:0,1'],
         ]);
 
         $q = trim((string) ($validated['q'] ?? ''));
@@ -264,6 +265,9 @@ class StudentPaymentController extends Controller
         $periodStart = PaymentRosterBuilder::normalizePeriodStart(
             isset($validated['period_start']) ? (string) $validated['period_start'] : null
         );
+        $manualAdjusted = isset($validated['manual_adjusted'])
+            ? (string) $validated['manual_adjusted']
+            : '';
         $previewed = $gradeLevelId !== null && $periodStart !== null && $periodStart !== 'all';
 
         if ($previewed) {
@@ -274,6 +278,7 @@ class StudentPaymentController extends Controller
                 $gradeLevelId,
             );
             $allRows = $this->filterRosterRowsForTeacher($result['rows']);
+            $allRows = $this->filterRosterRowsByManualAdjusted($allRows, $manualAdjusted);
         } else {
             $allRows = [];
         }
@@ -314,6 +319,7 @@ class StudentPaymentController extends Controller
                 'q' => $q,
                 'grade_level_id' => $gradeLevelId === null ? '' : (string) $gradeLevelId,
                 'period_start' => $periodStart ?? '',
+                'manual_adjusted' => $manualAdjusted,
             ],
         ]);
     }
@@ -332,6 +338,7 @@ class StudentPaymentController extends Controller
             'fee' => ['required', 'integer', 'min:0'],
             'original_fee' => ['nullable', 'integer', 'min:0'],
             'allowance' => ['nullable', 'integer', 'min:0'],
+            'fee_discount_id' => ['nullable', 'integer', 'exists:fee_discounts,id'],
             'note' => ['nullable', 'string', 'max:500'],
             'pay_cycle' => ['nullable', 'string', 'in:monthly,quarterly,annual'],
             'course_ids' => ['nullable', 'array'],
@@ -347,6 +354,7 @@ class StudentPaymentController extends Controller
             'q' => ['nullable', 'string', 'max:255'],
             'grade_level_id' => ['nullable', 'integer', 'exists:grade_levels,id'],
             'period_start' => ['nullable', 'string', 'regex:/^(\d{4}-\d{1,2})$/'],
+            'manual_adjusted' => ['nullable', 'string', 'in:0,1'],
             'embed' => ['nullable', 'boolean'],
         ]);
 
@@ -374,6 +382,10 @@ class StudentPaymentController extends Controller
             $endMonth = $em;
         }
 
+        $feeDiscountId = isset($validated['fee_discount_id'])
+            ? (int) $validated['fee_discount_id']
+            : null;
+
         PaymentRosterOverride::query()->updateOrCreate(
             [
                 'student_id' => (int) $validated['student_id'],
@@ -392,6 +404,7 @@ class StudentPaymentController extends Controller
                     ? (int) $validated['original_fee']
                     : null,
                 'allowance' => (int) ($validated['allowance'] ?? 0),
+                'fee_discount_id' => $feeDiscountId,
                 'note' => $note === '' ? null : $note,
                 'updated_by_user_id' => auth()->id(),
             ]
@@ -401,6 +414,7 @@ class StudentPaymentController extends Controller
             'q' => $validated['q'] ?? null,
             'grade_level_id' => $validated['grade_level_id'] ?? null,
             'period_start' => $validated['period_start'] ?? null,
+            'manual_adjusted' => $validated['manual_adjusted'] ?? null,
         ], fn ($v) => $v !== null && $v !== '');
 
         if ($request->boolean('embed')) {
@@ -435,6 +449,7 @@ class StudentPaymentController extends Controller
             'q' => ['nullable', 'string', 'max:255'],
             'grade_level_id' => ['nullable', 'integer', 'exists:grade_levels,id'],
             'period_start' => ['nullable', 'string', 'regex:/^(\d{4}-\d{1,2})$/'],
+            'manual_adjusted' => ['nullable', 'string', 'in:0,1'],
         ]);
 
         PaymentRosterOverride::query()
@@ -447,6 +462,7 @@ class StudentPaymentController extends Controller
             'q' => $validated['q'] ?? null,
             'grade_level_id' => $validated['grade_level_id'] ?? null,
             'period_start' => $validated['period_start'] ?? null,
+            'manual_adjusted' => $validated['manual_adjusted'] ?? null,
         ], fn ($v) => $v !== null && $v !== ''))->with('success', '已恢復試算金額。');
     }
 
@@ -457,6 +473,7 @@ class StudentPaymentController extends Controller
             'q' => ['nullable', 'string', 'max:255'],
             'grade_level_id' => ['required', 'integer', 'exists:grade_levels,id'],
             'period_start' => ['required', 'string', 'regex:/^(\d{4}-\d{1,2})$/'],
+            'manual_adjusted' => ['nullable', 'string', 'in:0,1'],
         ]);
 
         $q = trim((string) ($validated['q'] ?? ''));
@@ -473,6 +490,10 @@ class StudentPaymentController extends Controller
             $gradeLevelId,
         );
         $rows = $this->filterRosterRowsForTeacher($rows);
+        $rows = $this->filterRosterRowsByManualAdjusted(
+            $rows,
+            isset($validated['manual_adjusted']) ? (string) $validated['manual_adjusted'] : '',
+        );
 
         $gradeName = GradeLevel::query()->whereKey($gradeLevelId)->value('name');
 
@@ -781,6 +802,8 @@ class StudentPaymentController extends Controller
         $suggestedCourseMonths = null;
         $enrolledCourseIds = [];
         $bundles = [];
+        $rosterAllowance = 0;
+        $rosterFeeDiscountId = null;
 
         if (! empty($validated['student_id'])) {
             $student = Student::query()->findOrFail((int) $validated['student_id']);
@@ -859,7 +882,7 @@ class StudentPaymentController extends Controller
                 }
             }
 
-            // 從名單進來（編輯或確認收款）：若已有覆寫，帶入科目／月份／金額
+            // 從名單進來（編輯或確認收款）：若已有覆寫，帶入科目／月份／金額／折讓
             if (
                 isset($validated['roster_start_year'], $validated['roster_start_month'])
                 && Schema::hasTable('payment_roster_overrides')
@@ -888,6 +911,10 @@ class StudentPaymentController extends Controller
                     if ($existingOverride->fee !== null && empty($validated['roster_fee'])) {
                         $validated['roster_fee'] = (int) $existingOverride->fee;
                     }
+                    $rosterAllowance = max(0, (int) ($existingOverride->allowance ?? 0));
+                    $rosterFeeDiscountId = $existingOverride->fee_discount_id !== null
+                        ? (int) $existingOverride->fee_discount_id
+                        : null;
                 }
             }
         }
@@ -938,6 +965,8 @@ class StudentPaymentController extends Controller
             'roster_fee' => isset($validated['roster_fee'])
                 ? (int) $validated['roster_fee']
                 : null,
+            'roster_allowance' => $rosterAllowance,
+            'roster_fee_discount_id' => $rosterFeeDiscountId,
             'roster_period' => isset($validated['roster_start_year'], $validated['roster_start_month'])
                 ? [
                     'start_year' => (int) $validated['roster_start_year'],
@@ -1986,6 +2015,24 @@ class StudentPaymentController extends Controller
         }
 
         return PaymentNoticeExport::filterRowsForUser($rows, $user);
+    }
+
+    /**
+     * @param  list<array<string, mixed>>  $rows
+     * @return list<array<string, mixed>>
+     */
+    private function filterRosterRowsByManualAdjusted(array $rows, string $manualAdjusted): array
+    {
+        if ($manualAdjusted !== '0' && $manualAdjusted !== '1') {
+            return $rows;
+        }
+
+        $want = $manualAdjusted === '1';
+
+        return array_values(array_filter(
+            $rows,
+            fn (array $row): bool => (bool) ($row['fee_overridden'] ?? false) === $want
+        ));
     }
 
     private function restrictReconciliationsForTeacher($query): void

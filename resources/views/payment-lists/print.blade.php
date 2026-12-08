@@ -81,18 +81,17 @@
             border-collapse: collapse;
             table-layout: fixed;
         }
-        /* 左右兩表列高固定，避免一邊因內容變高而錯位 */
+        /* 左右兩表列高固定，避免一邊因內容變高而錯位；列高預留科目兩行 */
         thead tr,
         tbody tr {
-            height: 34px;
+            height: 42px;
         }
         th, td {
             border: 1px solid #222;
-            padding: 4px 3px;
+            padding: 3px 2px;
             vertical-align: middle;
             text-align: center;
-            height: 34px;
-            max-height: 34px;
+            height: 42px;
             overflow: hidden;
             white-space: nowrap;
             word-break: keep-all;
@@ -100,24 +99,30 @@
         th {
             background: #f3f4f6;
             font-weight: 700;
-            font-size: 13px;
+            font-size: 12px;
         }
         td {
-            font-size: 13px;
+            font-size: 12px;
         }
-        .name { width: 18%; }
-        .subj { width: 24%; font-weight: 600; }
+        .name { width: 16%; }
+        .subj {
+            width: 34%;
+            font-weight: 600;
+            white-space: normal;
+            line-height: 1.25;
+            overflow-wrap: anywhere;
+            word-break: break-word;
+        }
         .fee {
-            width: 18%;
+            width: 16%;
             font-variant-numeric: tabular-nums;
             font-weight: 600;
             white-space: nowrap;
         }
-        .receipt { width: 20%; }
-        .note { width: 20%; }
+        .receipt { width: 17%; }
+        .note { width: 17%; }
         .empty td {
-            height: 34px;
-            max-height: 34px;
+            height: 42px;
         }
         @media print {
             .toolbar { display: none !important; }
@@ -191,11 +196,16 @@
                             @else
                                 @foreach ($columnRows as $row)
                                     <tr>
-                                        <td class="name">{{ $row['student_name'] }}</td>
+                                        <td class="name">
+                                            {{ $row['student_name'] }}
+                                            @if (!empty($row['fee_overridden']))
+                                                <span style="display:block;font-size:10px;color:#b45309;font-weight:700;">※手動調整</span>
+                                            @endif
+                                        </td>
                                         <td class="subj">{{ $row['subjects_label'] }}</td>
                                         <td class="fee">{{ number_format($row['fee']) }}</td>
                                         <td class="receipt"></td>
-                                        <td class="note"></td>
+                                        <td class="note">{{ !empty($row['fee_overridden']) ? '手動調整' : '' }}{{ !empty($row['note']) ? (($row['fee_overridden'] ?? false) ? '；' : '').$row['note'] : '' }}</td>
                                     </tr>
                                 @endforeach
                                 @for ($i = count($columnRows); $i < $padTo; $i++)
