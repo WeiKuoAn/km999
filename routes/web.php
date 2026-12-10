@@ -19,7 +19,6 @@ use App\Http\Controllers\StudentController;
 use App\Http\Controllers\StudentPaymentController;
 use App\Http\Controllers\StudentPromotionController;
 use App\Http\Controllers\TeacherController;
-use App\Http\Controllers\TuitionBagStatisticsController;
 use App\Http\Controllers\UserController;
 use App\Http\Controllers\UserTodoController;
 use Illuminate\Support\Facades\Route;
@@ -64,13 +63,6 @@ Route::middleware(['auth', 'verified'])->group(function () {
         Route::post('student-attendances/{attendance}/makeup-date', [AttendanceController::class, 'updateMakeupDate'])->name('student-attendances.makeup-date.update');
         Route::get('attendances/classrooms/{classroom}/roll-call', [AttendanceController::class, 'rollCall'])->name('attendances.roll-call');
         Route::post('attendances/classrooms/{classroom}/day', [AttendanceController::class, 'storeDay'])->name('attendances.store-day');
-
-        Route::get('tuition-bag-statistics', [TuitionBagStatisticsController::class, 'index'])->name('tuition-bag-statistics.index');
-        Route::get('tuition-bag-statistics/unpaid', [TuitionBagStatisticsController::class, 'unpaidList'])->name('tuition-bag-statistics.unpaid');
-        Route::get('tuition-bag-statistics/reconciliation-records', [TuitionBagStatisticsController::class, 'reconciliationRecords'])->name('tuition-bag-statistics.reconciliation-records');
-        Route::post('tuition-bag-statistics/confirm-payment', [TuitionBagStatisticsController::class, 'confirmPayment'])->name('tuition-bag-statistics.confirm-payment');
-        Route::post('tuition-bag-statistics/update-payment', [TuitionBagStatisticsController::class, 'updatePayment'])->name('tuition-bag-statistics.update-payment');
-        Route::post('tuition-bag-statistics/cancel-payment', [TuitionBagStatisticsController::class, 'cancelPayment'])->name('tuition-bag-statistics.cancel-payment');
 
         Route::get('student-payments', [StudentPaymentController::class, 'index'])->name('student-payments.index');
         Route::get('payment-lists', [StudentPaymentController::class, 'roster'])->name('payment-lists.index');

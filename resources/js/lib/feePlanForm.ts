@@ -96,6 +96,8 @@ export type FeePlanFormData = {
     course_material_fees: Record<number, number | ''>;
     sort_order: number;
     is_active: boolean;
+    /** 國三期別：5 月學費折半（教材／年繳總額不套用） */
+    may_half_tuition: boolean;
     /** period＝期別月價；annual_package＝年繳固定方案 */
     plan_kind: 'period' | 'annual_package';
     /** true＝各科各自期別；false＝共用期別（現況） */
@@ -394,6 +396,8 @@ export function feePlanPayload(data: FeePlanFormData) {
         ),
         sort_order: Number(data.sort_order || 0),
         is_active: data.is_active,
+        may_half_tuition:
+            data.plan_kind === 'annual_package' ? false : !!data.may_half_tuition,
         bundles: bundles.map((bundle) => ({
             id: bundle.id,
             name: bundle.name,

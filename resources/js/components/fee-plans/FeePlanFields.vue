@@ -38,6 +38,19 @@ const selectedGradeName = computed(() => {
     );
 });
 
+/** 僅國三期別方案顯示／可開 5 月學費折半 */
+const showMayHalfTuition = computed(
+    () =>
+        props.form.plan_kind !== 'annual_package' &&
+        selectedGradeName.value === '國三',
+);
+
+watch(showMayHalfTuition, (visible) => {
+    if (!visible) {
+        props.form.may_half_tuition = false;
+    }
+});
+
 /** 有選年級時，顯示該年級適用的課；已勾選的一律保留（避免換年級後勾不到） */
 const coursesForGrade = computed(() => {
     const gradeName = selectedGradeName.value;
@@ -1099,6 +1112,24 @@ if (props.form.material_unit === 'subject') {
                         (form.errors as Record<string, string | undefined>).periods
                     "
                 />
+
+                <label
+                    v-if="showMayHalfTuition"
+                    class="flex items-start gap-2 rounded-md border bg-muted/20 px-3 py-2.5 text-sm"
+                >
+                    <input
+                        v-model="form.may_half_tuition"
+                        type="checkbox"
+                        class="mt-0.5 size-4 accent-[var(--brand-green)]"
+                    />
+                    <span>
+                        <span class="font-medium">5 月學費折半</span>
+                        <span class="mt-0.5 block text-xs text-muted-foreground">
+                            國三 5 月只上一半，月／期繳試算與繳費名單的 5
+                            月學費自動 ÷2（單／雙／三科皆同）；教材費與年繳方案總額不套用。
+                        </span>
+                    </span>
+                </label>
             </section>
 
             <section

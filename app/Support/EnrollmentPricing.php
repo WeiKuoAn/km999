@@ -191,6 +191,8 @@ final class EnrollmentPricing
                 'annual_price' => $plan !== null
                     ? $plan->annualAmountForCourse((int) $course->id)
                     : null,
+                // 國三期別：5 月學費折半（年繳優惠／年繳方案不套用）
+                'may_half_tuition' => (bool) ($plan?->may_half_tuition ?? false),
             ];
         })->values()->all();
 
@@ -227,6 +229,18 @@ final class EnrollmentPricing
     public static function proratedMonthTuition(int $unitPrice, int $attended, int $baseline): int
     {
         return (int) round(self::proratedMonthTuitionExact($unitPrice, $attended, $baseline));
+    }
+
+    /**
+     * 國三期別「5 月學費折半」：僅月／期繳試算；年繳優惠／方案總額不套用。
+     */
+    public static function applyMayHalfTuition(int $amount, int $month, bool $enabled): int
+    {
+        if (! $enabled || $month !== 5 || $amount <= 0) {
+            return $amount;
+        }
+
+        return (int) round($amount / 2);
     }
 
     /**
@@ -505,6 +519,8 @@ final class EnrollmentPricing
                 && $annualPrice !== null
                 && $annualPrice > 0
                 && self::matchesAnnualMonthSpan($subjectMonths, $annualStart, $annualEnd, $annualEndNextYear);
+            // 年繳優惠均攤不折半；僅一般月／期別試算套用
+            $mayHalfTuition = ! $useAnnualPreferential && ! empty($subject['may_half_tuition']);
 
             if ($useAnnualPreferential) {
                 // 年繳優惠：整學年 7–6 一次金額，均攤到 12 個月帳期
@@ -567,21 +583,26 @@ final class EnrollmentPricing
                         array_fill(0, count($group['keys']), (float) $group['monthly'])
                     );
                     foreach ($group['keys'] as $index => $key) {
-                        $tuitionMonths[$key]['amount'] = (int) $amounts[$index];
-                        $tuition += (int) $amounts[$index];
+                        $monthNum = (int) (explode('-', $key)[1] ?? 0);
+                        $amount = self::applyMayHalfTuition((int) $amounts[$index], $monthNum, $mayHalfTuition);
+                        $tuitionMonths[$key]['amount'] = $amount;
+                        $tuition += $amount;
                     }
                 }
             } elseif ($isBlock) {
                 // 按期：不依出席比例，每月收滿額月價
-                $tuition = $unitPrice * max(0, $monthCount);
+                $tuition = 0;
                 foreach ($subjectMonths as $month) {
-                    $key = ((int) $month['y']).'-'.((int) $month['m']);
-                    $attended = self::countDatesInMonth($subjectDates, (int) $month['y'], (int) $month['m']);
+                    $m = (int) $month['m'];
+                    $key = ((int) $month['y']).'-'.$m;
+                    $attended = self::countDatesInMonth($subjectDates, (int) $month['y'], $m);
+                    $amount = self::applyMayHalfTuition($unitPrice, $m, $mayHalfTuition);
                     $tuitionMonths[$key] = [
-                        'amount' => $unitPrice,
+                        'amount' => $amount,
                         'attended' => $attended,
                         'baseline' => $baseline,
                     ];
+                    $tuition += $amount;
                 }
             } else {
                 foreach ($subjectMonths as $month) {
@@ -590,6 +611,9 @@ final class EnrollmentPricing
                     $key = $y.'-'.$m;
                     $attended = self::countDatesInMonth($subjectDates, $y, $m);
                     $exact = self::proratedMonthTuitionExact($unitPrice, $attended, $baseline);
+                    if ($mayHalfTuition && $m === 5) {
+                        $exact = $exact / 2;
+                    }
                     $tuitionMonths[$key] = [
                         'amount' => 0,
                         'attended' => $attended,

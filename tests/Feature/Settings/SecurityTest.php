@@ -9,6 +9,7 @@ test('security page redirects to profile password tab', function () {
     $user = User::factory()->create();
 
     $this->actingAs($user)
+        ->withSession(['auth.password_confirmed_at' => time()])
         ->get(route('security.edit'))
         ->assertRedirect(route('profile.edit', ['tab' => 'password']));
 });

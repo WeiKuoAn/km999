@@ -125,7 +125,13 @@ it('store forces start date not earlier than suggested when prior payments exist
             'allowance' => 0,
             'start_date' => '2026-07-01',
         ])
-        ->assertRedirect(route('student-payments.show', $student));
+        ->assertRedirect(route('student-payments.show', [
+            'student' => $student,
+            'from_year' => 2026,
+            'from_month' => 10,
+            'to_year' => 2026,
+            'to_month' => 12,
+        ]));
 
     expect(
         Reconciliation::query()
@@ -176,37 +182,69 @@ it('renew next creates three months for quarterly from last cycle', function () 
     expect($months)->toBe([10, 11, 12]);
 });
 
-it('renew next rejects when target months already paid', function () {
+it('hasPaidConflicts detects already paid renewal months', function () {
     ['student' => $student, 'course' => $course] = renewalTestContext();
 
-    Reconciliation::query()->create([
-        'student_id' => $student->id,
-        'classroom_id' => null,
-        'course_id' => $course->id,
-        'pay_cycle' => 'quarterly',
-        'billing_year' => 2026,
-        'billing_month' => 9,
-        'expected_amount' => 3200,
-        'paid_amount' => 0,
-        'status' => 'unpaid',
-    ]);
+    foreach ([10, 11, 12] as $month) {
+        Reconciliation::query()->create([
+            'student_id' => $student->id,
+            'classroom_id' => null,
+            'course_id' => $course->id,
+            'pay_cycle' => 'quarterly',
+            'billing_year' => 2026,
+            'billing_month' => $month,
+            'expected_amount' => 3200,
+            'paid_amount' => 3200,
+            'paid_date' => sprintf('2026-%02d-05', $month),
+            'status' => 'paid',
+        ]);
+    }
 
-    Reconciliation::query()->create([
-        'student_id' => $student->id,
-        'classroom_id' => null,
-        'course_id' => $course->id,
-        'pay_cycle' => 'quarterly',
-        'billing_year' => 2026,
-        'billing_month' => 10,
-        'expected_amount' => 3200,
-        'paid_amount' => 3200,
-        'status' => 'paid',
-        'paid_date' => '2026-10-05',
-    ]);
+    expect(BillingRenewal::hasPaidConflicts($student, [$course->id], [
+        ['y' => 2026, 'm' => 10],
+        ['y' => 2026, 'm' => 11],
+        ['y' => 2026, 'm' => 12],
+    ]))->toBeTrue()
+        ->and(BillingRenewal::hasPaidConflicts($student, [$course->id], [
+            ['y' => 2027, 'm' => 1],
+            ['y' => 2027, 'm' => 2],
+            ['y' => 2027, 'm' => 3],
+        ]))->toBeFalse();
+});
+
+it('renew next continues from latest billing month', function () {
+    ['student' => $student, 'course' => $course] = renewalTestContext();
+
+    foreach ([10, 11, 12] as $month) {
+        Reconciliation::query()->create([
+            'student_id' => $student->id,
+            'classroom_id' => null,
+            'course_id' => $course->id,
+            'pay_cycle' => 'quarterly',
+            'billing_year' => 2026,
+            'billing_month' => $month,
+            'expected_amount' => 3200,
+            'paid_amount' => 3200,
+            'paid_date' => sprintf('2026-%02d-05', $month),
+            'status' => 'paid',
+        ]);
+    }
 
     $this->actingAs(User::factory()->create())
-        ->from(route('student-payments.show', $student))
         ->post(route('student-payments.renew-next', $student))
-        ->assertRedirect(route('student-payments.show', $student))
-        ->assertSessionHasErrors('renewal');
+        ->assertRedirect(route('student-payments.show', $student));
+
+    $months = Reconciliation::query()
+        ->where('student_id', $student->id)
+        ->where('course_id', $course->id)
+        ->where(function ($query): void {
+            $query->where(fn ($q) => $q->where('billing_year', 2027)->whereIn('billing_month', [1, 2, 3]));
+        })
+        ->orderBy('billing_year')
+        ->orderBy('billing_month')
+        ->get(['billing_year', 'billing_month'])
+        ->map(fn ($row) => ((int) $row->billing_year).'-'.((int) $row->billing_month))
+        ->all();
+
+    expect($months)->toBe(['2027-1', '2027-2', '2027-3']);
 });

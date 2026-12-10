@@ -57,6 +57,8 @@ type Subject = {
     annual_end_month?: number | null;
     annual_end_next_year?: boolean;
     annual_price?: number | null;
+    /** 國三期別：5 月學費折半（年繳優惠不套用） */
+    may_half_tuition?: boolean;
 };
 
 type StudentInfo = {
@@ -471,18 +473,6 @@ const activePackageMonthCount = computed(() => {
         !!pack.end_next_year,
     ).length;
 });
-
-const packagePeriodCount = (pack: {
-    start_month?: number;
-    end_month?: number;
-    end_next_year?: boolean;
-}): number =>
-    billingMonthsFromSpan(
-        2000,
-        Number(pack.start_month ?? 7),
-        Number(pack.end_month ?? 12),
-        !!pack.end_next_year,
-    ).length;
 
 const packageMonthsLabel = (pack: {
     start_month?: number;
@@ -1019,6 +1009,7 @@ const customMonthAllocations = (s: Subject): Map<string, number> => {
 
     const periods = (s.periods ?? []) as CustomPeriod[];
     const subjectCount = feePlanSubjectCount(s);
+    const mayHalf = !!s.may_half_tuition;
     const groups = new Map<string, { monthly: number; keys: string[] }>();
     for (const month of months) {
         const key = monthKey(month.y, month.m);
@@ -1036,7 +1027,14 @@ const customMonthAllocations = (s: Subject): Map<string, number> => {
     }
     for (const group of groups.values()) {
         const amounts = allocateRounded(group.keys.map(() => group.monthly));
-        group.keys.forEach((key, i) => out.set(key, amounts[i]));
+        group.keys.forEach((key, i) => {
+            const monthNum = Number(key.split('-')[1] ?? 0);
+            const amount =
+                mayHalf && monthNum === 5
+                    ? Math.round(amounts[i] / 2)
+                    : amounts[i];
+            out.set(key, amount);
+        });
     }
     return out;
 };
@@ -1710,13 +1708,21 @@ const isCourseMonth = (courseId: number, y: number, m: number) =>
     !isSplitMode.value ||
     (courseMonthKeys.value[courseId] ?? []).includes(monthKey(y, m));
 
-/** 按期：月價 × 勾選月數；年繳優惠則用年繳總額 */
+/** 按期：月價 × 勾選月數；年繳優惠則用年繳總額；5 月可折半 */
 const blockTuition = (s: Subject) => {
     if (usesAnnualPreferential(s)) {
         return Number(s.annual_price ?? 0);
     }
 
-    return unitPrice(s) * courseBillingMonths(s.id).length;
+    const monthly = unitPrice(s);
+    const mayHalf = !!s.may_half_tuition;
+
+    return courseBillingMonths(s.id).reduce((sum, month) => {
+        const amount =
+            mayHalf && month.m === 5 ? Math.round(monthly / 2) : monthly;
+
+        return sum + amount;
+    }, 0);
 };
 
 const countSessionsInMonth = (courseId: number, y: number, m: number) =>
@@ -1743,11 +1749,13 @@ const lineTuitionForMonthExact = (s: Subject, y: number, m: number) => {
         return 0;
     }
 
-    return proratedMonthTuitionExact(
+    const exact = proratedMonthTuitionExact(
         price,
         attended,
         billingBaselineSessions(s.weekdays),
     );
+
+    return !!s.may_half_tuition && m === 5 ? exact / 2 : exact;
 };
 
 const lineTuition = (s: Subject) => {
@@ -2132,9 +2140,12 @@ const monthBreakdown = computed((): MonthBreakdownRow[] => {
     for (const s of selectedSubjects.filter((x) => x.unit === 'session_block')) {
         const months = courseBillingMonths(s.id);
         const monthly = unitPrice(s);
+        const mayHalf = !!s.may_half_tuition;
         months.forEach((month) => {
             const key = monthKey(month.y, month.m);
-            blockByMonth.set(key, (blockByMonth.get(key) ?? 0) + monthly);
+            const amount =
+                mayHalf && month.m === 5 ? Math.round(monthly / 2) : monthly;
+            blockByMonth.set(key, (blockByMonth.get(key) ?? 0) + amount);
         });
     }
 
@@ -2158,7 +2169,9 @@ const monthBreakdown = computed((): MonthBreakdownRow[] => {
                 const courseTuition =
                     s.unit === 'session_block'
                         ? isCourseMonth(s.id, month.y, month.m)
-                            ? unitPrice(s)
+                            ? !!s.may_half_tuition && month.m === 5
+                                ? Math.round(unitPrice(s) / 2)
+                                : unitPrice(s)
                             : 0
                         : Math.round(
                               lineTuitionForMonthExact(s, month.y, month.m),
@@ -3074,12 +3087,6 @@ defineOptions({
                                                 總額
                                                 {{
                                                     pack.total.toLocaleString()
-                                                }}／{{ packagePeriodCount(pack) }}
-                                                期（{{
-                                                    packageMonthsLabel(pack)
-                                                }}），約每月
-                                                {{
-                                                    pack.monthly_total.toLocaleString()
                                                 }}
                                             </p>
                                         </div>

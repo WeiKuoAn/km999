@@ -309,36 +309,48 @@ final class PaymentRosterBuilder
                     continue;
                 }
                 $materialCharges = MaterialHalfYear::autoChargesForCourseMonths($student, $filteredCourseMonths, $subjectsById);
-                // 一律帶各科月份：起月相同但結束不同時，不可用聯集月份灌到每一科
-                $quote = EnrollmentPricing::quote(
-                    $student,
-                    $courseIds,
-                    $payCycle,
-                    $sessions,
-                    0,
-                    $startDate,
-                    [],
-                    $materialCharges,
-                    $filteredCourseMonths,
-                );
-                $fee = (int) ($quote['grand_total'] ?? 0);
+                $package = $payCycle === 'annual'
+                    ? Grade9AnnualPackage::matchPackage($student, $courseIds, 'annual', $startDate)
+                    : null;
+                if ($package !== null) {
+                    // 年繳方案：一次總額，不依 7–9 這類期別切片試算
+                    $quote = Grade9AnnualPackage::quote($student, $courseIds, $startDate, $package);
+                    $fee = (int) ($quote['grand_total'] ?? 0);
+                    $note = (string) ($package['label'] ?? '年繳方案');
+                } else {
+                    // 一律帶各科月份：起月相同但結束不同時，不可用聯集月份灌到每一科
+                    $quote = EnrollmentPricing::quote(
+                        $student,
+                        $courseIds,
+                        $payCycle,
+                        $sessions,
+                        0,
+                        $startDate,
+                        [],
+                        $materialCharges,
+                        $filteredCourseMonths,
+                    );
+                    $fee = (int) ($quote['grand_total'] ?? 0);
+                    $materialTotal = (int) ($quote['material_total'] ?? 0);
+                    if ($materialTotal > 0) {
+                        $halves = collect($materialCharges)
+                            ->map(fn (array $c): string => EnrollmentPricing::halfYearLabel($c['period_year'], $c['period_half']))
+                            ->unique()
+                            ->implode('、');
+                        $note = sprintf('含教材 %s（%s）', number_format($materialTotal), $halves);
+                    }
+                }
                 if ($fee <= 0 || ($quote['lines'] ?? []) === []) {
                     continue;
-                }
-                $materialTotal = (int) ($quote['material_total'] ?? 0);
-                if ($materialTotal > 0) {
-                    $halves = collect($materialCharges)
-                        ->map(fn (array $c): string => EnrollmentPricing::halfYearLabel($c['period_year'], $c['period_half']))
-                        ->unique()
-                        ->implode('、');
-                    $note = sprintf('含教材 %s（%s）', number_format($materialTotal), $halves);
                 }
             }
 
             $subjects = self::subjectLabels($courseIds, $subjectLabelMap);
             $periodLabel = $monthsDifferByCourse
                 ? self::splitPeriodLabel($monthsByCourse, $subjectLabelMap)
-                : self::periodLabel($startYear, $startMonth, $endYear, $endMonth);
+                : ($payCycle === 'annual'
+                    ? self::annualPeriodLabel($startYear, $startMonth, $endYear, $endMonth)
+                    : self::periodLabel($startYear, $startMonth, $endYear, $endMonth));
             $rows[] = [
                 'student_id' => $student->id,
                 'student_code' => $student->student_code,
@@ -506,21 +518,31 @@ final class PaymentRosterBuilder
                     $monthsByCourse
                 );
                 $monthsDiffer = count(array_unique(array_values($monthSetKeys))) > 1;
+                $isAnnual = ($row['pay_cycle'] ?? '') === 'annual';
                 $periodLabel = $monthsDiffer
                     ? self::splitPeriodLabel($monthsByCourse, $labelById)
-                    : self::periodLabel($noticeStartY, $noticeStartM, (int) $last['y'], (int) $last['m']);
+                    : ($isAnnual
+                        ? self::annualPeriodLabel($noticeStartY, $noticeStartM, (int) $last['y'], (int) $last['m'])
+                        : self::periodLabel($noticeStartY, $noticeStartM, (int) $last['y'], (int) $last['m']));
                 $row['period_label'] = $periodLabel;
                 $subjects = $row['subject_marks'] ?? [];
                 $row['subjects_months'] = ($subjects === [] ? '—' : implode('、', $subjects)).'｜'.$periodLabel;
             } elseif ($override->end_year !== null && $override->end_month !== null) {
                 $row['end_year'] = (int) $override->end_year;
                 $row['end_month'] = (int) $override->end_month;
-                $row['period_label'] = self::periodLabel(
-                    $noticeStartY,
-                    $noticeStartM,
-                    (int) $row['end_year'],
-                    (int) $row['end_month'],
-                );
+                $row['period_label'] = ($row['pay_cycle'] ?? '') === 'annual'
+                    ? self::annualPeriodLabel(
+                        $noticeStartY,
+                        $noticeStartM,
+                        (int) $row['end_year'],
+                        (int) $row['end_month'],
+                    )
+                    : self::periodLabel(
+                        $noticeStartY,
+                        $noticeStartM,
+                        (int) $row['end_year'],
+                        (int) $row['end_month'],
+                    );
                 $subjects = $row['subject_marks'] ?? [];
                 $row['subjects_months'] = ($subjects === [] ? '—' : implode('、', $subjects)).'｜'.$row['period_label'];
             }
@@ -537,13 +559,32 @@ final class PaymentRosterBuilder
             }
 
             if (isset($row['notice']) && is_array($row['notice'])) {
-                $row['notice']['grand_total'] = $adjusted;
-                // 手動調整只改總額時，必須重攤各科明細，否則繳費條明細加總會對不上合計
-                $row['notice']['subject_lines'] = self::alignNoticeSubjectLines(
-                    is_array($row['notice']['subject_lines'] ?? null) ? $row['notice']['subject_lines'] : [],
+                $effectiveCourseIds = $courseIds !== []
+                    ? $courseIds
+                    : array_values(array_map('intval', $row['course_ids'] ?? []));
+
+                // 有改科目／月份：依價目重算各科明細（不可均分，否則英數國會變各 6300）
+                $rebuilt = self::rebuildNoticeFromOverride(
+                    $row,
+                    $override,
+                    $effectiveCourseIds,
+                    $monthsByCourse,
+                    $noticeStartY,
+                    $noticeStartM,
                     $adjusted,
-                    is_array($row['subject_marks'] ?? null) ? $row['subject_marks'] : [],
                 );
+
+                if ($rebuilt !== null) {
+                    $row['notice'] = $rebuilt;
+                } else {
+                    $row['notice']['grand_total'] = $adjusted;
+                    $row['notice']['subject_lines'] = self::alignNoticeSubjectLines(
+                        is_array($row['notice']['subject_lines'] ?? null) ? $row['notice']['subject_lines'] : [],
+                        $adjusted,
+                        is_array($row['subject_marks'] ?? null) ? $row['subject_marks'] : [],
+                    );
+                }
+
                 if (isset($row['subjects_label'])) {
                     $row['notice']['subjects_label'] = $row['subjects_label'];
                 }
@@ -571,7 +612,158 @@ final class PaymentRosterBuilder
     }
 
     /**
+     * 名單覆寫後依收費設定重算繳費條各科明細。
+     *
+     * @param  array<string, mixed>  $row
+     * @param  list<int>  $courseIds
+     * @param  array<int, list<array{y:int,m:int}>>  $monthsByCourse
+     * @return array<string, mixed>|null
+     */
+    private static function rebuildNoticeFromOverride(
+        array $row,
+        PaymentRosterOverride $override,
+        array $courseIds,
+        array $monthsByCourse,
+        int $noticeStartY,
+        int $noticeStartM,
+        int $adjusted,
+    ): ?array {
+        if ($courseIds === []) {
+            return null;
+        }
+
+        $student = Student::query()->find((int) ($row['student_id'] ?? 0));
+        if ($student === null) {
+            return null;
+        }
+
+        $payCycle = (string) ($row['pay_cycle'] ?? 'quarterly');
+        if (! in_array($payCycle, ['monthly', 'quarterly', 'annual'], true)) {
+            $payCycle = 'quarterly';
+        }
+
+        $endYear = (int) ($row['end_year'] ?? $noticeStartY);
+        $endMonth = (int) ($row['end_month'] ?? $noticeStartM);
+        $monthCount = max(1, (($endYear - $noticeStartY) * 12) + ($endMonth - $noticeStartM) + 1);
+
+        /** @var array<int, list<string>> $courseMonthKeys */
+        $courseMonthKeys = [];
+        if ($monthsByCourse !== []) {
+            foreach ($monthsByCourse as $cid => $list) {
+                $keys = [];
+                foreach ($list as $month) {
+                    $keys[] = ((int) $month['y']).'-'.((int) $month['m']);
+                }
+                if ($keys !== []) {
+                    $courseMonthKeys[(int) $cid] = array_values(array_unique($keys));
+                }
+            }
+        }
+        if ($courseMonthKeys === []) {
+            $keys = [];
+            $cursor = Carbon::create($noticeStartY, $noticeStartM, 1)->startOfMonth();
+            $last = Carbon::create($endYear, $endMonth, 1)->startOfMonth();
+            while ($cursor->lte($last)) {
+                $keys[] = $cursor->year.'-'.$cursor->month;
+                $cursor->addMonth();
+            }
+            foreach ($courseIds as $cid) {
+                $courseMonthKeys[(int) $cid] = $keys;
+            }
+        }
+
+        $startDate = sprintf('%04d-%02d-01', $noticeStartY, $noticeStartM);
+        $span = max(1, $monthCount);
+        $sessions = BillingRenewal::defaultSessions($student, $courseIds, $startDate, $payCycle, $span);
+        $subjectsById = collect(EnrollmentPricing::subjectsForStudent($student))->keyBy('id')->all();
+
+        $materialCharges = [];
+        if (is_array($override->material_half_charges) && $override->material_half_charges !== []) {
+            foreach ($override->material_half_charges as $charge) {
+                if (! is_array($charge)) {
+                    continue;
+                }
+                $materialCharges[] = [
+                    'course_id' => (int) ($charge['course_id'] ?? 0),
+                    'period_year' => (int) ($charge['period_year'] ?? 0),
+                    'period_half' => (string) ($charge['period_half'] ?? ''),
+                    'amount' => (int) ($charge['amount'] ?? 0),
+                ];
+            }
+        } else {
+            $materialCharges = MaterialHalfYear::autoChargesForCourseMonths(
+                $student,
+                $courseMonthKeys,
+                $subjectsById,
+            );
+        }
+
+        $allowance = max(0, (int) ($override->allowance ?? 0));
+        $package = $payCycle === 'annual'
+            ? Grade9AnnualPackage::matchPackage($student, $courseIds, 'annual', $startDate)
+            : null;
+
+        if ($package !== null) {
+            $quote = Grade9AnnualPackage::quote($student, $courseIds, $startDate, $package);
+        } else {
+            $quote = EnrollmentPricing::quote(
+                $student,
+                $courseIds,
+                $payCycle,
+                $sessions,
+                $allowance,
+                $startDate,
+                [],
+                $materialCharges,
+                $courseMonthKeys,
+            );
+        }
+
+        if (($quote['lines'] ?? []) === []) {
+            return null;
+        }
+
+        $subjects = is_array($row['subject_marks'] ?? null) && $row['subject_marks'] !== []
+            ? $row['subject_marks']
+            : self::subjectLabels($courseIds);
+
+        $notice = self::buildNotice(
+            (string) ($row['student_name'] ?? ''),
+            $subjects,
+            $payCycle,
+            $noticeStartY,
+            $noticeStartM,
+            $endYear,
+            $endMonth,
+            $adjusted,
+            (string) ($row['note'] ?? ''),
+            $subjectsById,
+            $courseIds,
+            $quote,
+            $monthCount,
+        );
+
+        $lineSum = (int) array_sum(array_map(
+            fn (array $line): int => (int) ($line['preferential_total'] ?? 0),
+            $notice['subject_lines'] ?? [],
+        ));
+        if ($lineSum !== $adjusted) {
+            // 手動總額與試算不同：依各科試算金額比例重攤（保留相對高低，不均分）
+            $notice['subject_lines'] = self::alignNoticeSubjectLines(
+                is_array($notice['subject_lines'] ?? null) ? $notice['subject_lines'] : [],
+                $adjusted,
+                $subjects,
+            );
+        }
+        $notice['grand_total'] = $adjusted;
+
+        return $notice;
+    }
+
+    /**
      * 將繳費條各科金額按比例（或均分）對齊手動調整後總額。
+     * 有傳科目名稱時，明細必須對齊目前科目（手動改科後不可留舊科）。
+     * 科目有增刪時改均分，避免新增科因舊明細無權重而一直是 0。
      *
      * @param  list<array<string, mixed>>  $lines
      * @param  list<string>  $subjectNames
@@ -580,18 +772,38 @@ final class PaymentRosterBuilder
     private static function alignNoticeSubjectLines(array $lines, int $targetTotal, array $subjectNames): array
     {
         $targetTotal = max(0, $targetTotal);
+        $subjectsChanged = false;
 
-        if ($lines === [] && $subjectNames !== []) {
-            $lines = array_map(
-                fn (string $name): array => [
-                    'name' => self::shortSubjectName($name),
-                    'preferential_total' => 0,
-                    'list_price' => 0,
+        if ($subjectNames !== []) {
+            $byName = [];
+            foreach ($lines as $line) {
+                $name = self::shortSubjectName((string) ($line['name'] ?? ''));
+                if ($name === '') {
+                    continue;
+                }
+                $byName[$name] = $line;
+            }
+
+            $newNames = [];
+            $lines = [];
+            foreach ($subjectNames as $fullName) {
+                $short = self::shortSubjectName((string) $fullName);
+                $newNames[] = $short;
+                $prev = $byName[$short] ?? null;
+                $lines[] = [
+                    'name' => $short,
+                    'preferential_total' => (int) ($prev['preferential_total'] ?? 0),
+                    'list_price' => (int) ($prev['list_price'] ?? 0),
                     'material_charged' => 0,
-                    'material_semester' => 0,
-                ],
-                $subjectNames
-            );
+                    'material_semester' => (int) ($prev['material_semester'] ?? 0),
+                ];
+            }
+
+            $oldNames = array_keys($byName);
+            sort($oldNames);
+            $sortedNew = $newNames;
+            sort($sortedNew);
+            $subjectsChanged = $oldNames !== $sortedNew;
         }
 
         if ($lines === []) {
@@ -606,7 +818,10 @@ final class PaymentRosterBuilder
 
         $weights = [];
         foreach ($lines as $i => $line) {
-            $weights[$i] = max(0, (int) ($line['preferential_total'] ?? 0));
+            // 科目組成變了（例如只修理化→加數學）：舊明細無權重會讓新科永遠 0，改均分
+            $weights[$i] = $subjectsChanged
+                ? 1
+                : max(0, (int) ($line['preferential_total'] ?? 0));
         }
         $weightSum = array_sum($weights);
         if ($weightSum <= 0) {
@@ -732,6 +947,22 @@ final class PaymentRosterBuilder
         }
         if ($startYear === $endYear) {
             return sprintf('%d–%d月', $startMonth, $endMonth);
+        }
+
+        return sprintf('%d/%d—%d/%d', $startYear, $startMonth, $endYear, $endMonth);
+    }
+
+    /** 年繳一期完整涵蓋月（避免顯示成 7–9 這類期別切片） */
+    private static function annualPeriodLabel(int $startYear, int $startMonth, int $endYear, int $endMonth): string
+    {
+        if ($startYear === $endYear && $startMonth === $endMonth) {
+            return sprintf('%d月', $startMonth);
+        }
+        if ($startYear === $endYear) {
+            return sprintf('%d–%d月', $startMonth, $endMonth);
+        }
+        if ($endYear === $startYear + 1) {
+            return sprintf('%d月–隔年%d月', $startMonth, $endMonth);
         }
 
         return sprintf('%d/%d—%d/%d', $startYear, $startMonth, $endYear, $endMonth);

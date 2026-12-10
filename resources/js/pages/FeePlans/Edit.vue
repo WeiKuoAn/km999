@@ -58,6 +58,7 @@ const props = defineProps<{
         course_material_fees?: Record<number, number>;
         sort_order: number;
         is_active: boolean;
+        may_half_tuition?: boolean;
         bundles: Array<{
             id: number | null;
             name: string;
@@ -105,6 +106,7 @@ const form = useForm<FeePlanFormData>({
     ),
     sort_order: props.plan.sort_order,
     is_active: props.plan.is_active,
+    may_half_tuition: !!props.plan.may_half_tuition,
     plan_kind: props.plan.plan_kind === 'annual_package' ? 'annual_package' : 'period',
     per_course_periods: !!props.plan.per_course_periods,
     allow_annual: !!props.plan.allow_annual,

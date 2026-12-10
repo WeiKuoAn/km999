@@ -26,7 +26,8 @@ class UserFactory extends Factory
     {
         return [
             'name' => fake()->name(),
-            'email' => fake()->unique()->safeEmail(),
+            // uniqid 避免 RefreshDatabase 後 faker unique 狀態仍殘留導致 email 撞號
+            'email' => fake()->unique()->userName().'.'.str_replace('.', '', uniqid('', true)).'@example.test',
             'email_verified_at' => now(),
             'password' => static::$password ??= Hash::make('password'),
             'role' => 'admin',

@@ -66,13 +66,24 @@ function feePlanTestPlan(GradeLevel $grade, ?AcademicYear $year, array $override
 
 function feePlanTestPayload(AcademicYear $year, GradeLevel $grade, array $courseIds, array $overrides = []): array
 {
+    $coursePrices = [];
+    foreach ($courseIds as $courseId) {
+        $coursePrices[(int) $courseId] = [
+            'total_price' => 3600,
+            'double_price' => 3200,
+            'triple_price' => null,
+        ];
+    }
+
     return array_merge([
         'academic_year_id' => $year->id,
         'grade_level_id' => $grade->id,
         'course_ids' => $courseIds,
         'group_name' => '核心科',
         'pricing_group' => PricingGroup::CORE,
-        'unit' => 'month',
+        'unit' => 'custom_period',
+        'plan_kind' => 'period',
+        'per_course_periods' => false,
         'session_block_size' => null,
         'list_price' => 3600,
         'quarter_price' => 3200,
@@ -80,6 +91,15 @@ function feePlanTestPayload(AcademicYear $year, GradeLevel $grade, array $course
         'material_unit' => 'term',
         'sort_order' => 10,
         'is_active' => true,
+        'periods' => $courseIds === [] ? [] : [
+            [
+                'course_id' => null,
+                'start_month' => 1,
+                'end_month' => 12,
+                'course_prices' => $coursePrices,
+            ],
+        ],
+        'bundles' => [],
     ], $overrides);
 }
 
@@ -104,15 +124,25 @@ test('fee plan form saves and removes multi-course discounts', function () {
 
     $this->actingAs($user)->post(route('fee-plans.store'), feePlanTestPayload($year, $grade, [$english->id, $math->id], [
         'bundles' => [
-            ['id' => null, 'name' => '', 'course_ids' => [$english->id, $math->id], 'min_courses' => 2, 'price' => 3000],
+            [
+                'id' => null,
+                'name' => '',
+                'course_ids' => [$english->id, $math->id],
+                'min_courses' => 2,
+                'course_prices' => [
+                    $english->id => 3000,
+                    $math->id => 3000,
+                ],
+            ],
         ],
     ]))->assertRedirect(route('fee-plans.index'));
 
-    $bundle = CourseBundle::query()->sole();
+    $bundle = CourseBundle::query()->with('courses')->sole();
     expect($bundle->name)->toBe('英數 雙科')
         ->and($bundle->grade_level_id)->toBe($grade->id)
         ->and($bundle->academic_year_id)->toBe($year->id)
-        ->and($bundle->price)->toBe(3000);
+        ->and($bundle->price)->toBe(3000)
+        ->and((int) $bundle->courses->firstWhere('id', $english->id)?->pivot?->price)->toBe(3000);
 
     $plan = FeePlan::query()->sole();
     $this->actingAs($user)->put(route('fee-plans.update', $plan), feePlanTestPayload($year, $grade, [$english->id, $math->id], [
@@ -239,7 +269,12 @@ test('course bundle applies its price when enough bundled courses are enrolled',
         'grade_level_id' => $grade->id,
         'min_courses' => 2,
         'price' => 3000,
-    ])->courses()->sync([$english->id, $math->id]);
+        'is_active' => true,
+        'sort_order' => 0,
+    ])->courses()->sync([
+        $english->id => ['price' => 3000],
+        $math->id => ['price' => 3000],
+    ]);
     $student = Student::query()->create([
         'name' => '測試學生',
         'academic_year_id' => $year->id,

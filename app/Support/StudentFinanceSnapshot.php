@@ -35,9 +35,21 @@ final class StudentFinanceSnapshot
 
         $fillable = $model->getFillable();
         foreach (self::attrs($student) as $key => $value) {
-            if (in_array($key, $fillable, true)) {
-                $model->setAttribute($key, $value);
+            if (! in_array($key, $fillable, true)) {
+                continue;
             }
+
+            // 年級以入帳當下為準：編輯舊帳不可改成學生現在年級
+            if ($key === 'grade_name' && $model->exists) {
+                $original = $model->getOriginal('grade_name');
+                if (is_string($original) && trim($original) !== '') {
+                    $model->setAttribute('grade_name', $original);
+
+                    continue;
+                }
+            }
+
+            $model->setAttribute($key, $value);
         }
     }
 }

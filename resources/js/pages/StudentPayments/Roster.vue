@@ -610,10 +610,16 @@ defineOptions({
                             <td class="px-3 py-2.5">
                                 <div>{{ row.subjects_label }}</div>
                                 <div class="text-xs text-muted-foreground">
-                                    {{ row.period_label }}
-                                    <span v-if="row.pay_cycle_label">
-                                        · {{ row.pay_cycle_label }}
-                                    </span>
+                                    <!-- 年繳一次收費：不顯示 7–9 這類期別切片 -->
+                                    <template v-if="row.pay_cycle === 'annual'">
+                                        {{ row.pay_cycle_label ?? '年繳' }}
+                                    </template>
+                                    <template v-else>
+                                        {{ row.period_label }}
+                                        <span v-if="row.pay_cycle_label">
+                                            · {{ row.pay_cycle_label }}
+                                        </span>
+                                    </template>
                                 </div>
                             </td>
                             <td

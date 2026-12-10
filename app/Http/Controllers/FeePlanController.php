@@ -520,6 +520,7 @@ class FeePlanController extends Controller
             'material_unit' => ['required', 'in:term,subject,class_day'],
             'sort_order' => ['nullable', 'integer', 'min:0'],
             'is_active' => ['boolean'],
+            'may_half_tuition' => ['boolean'],
             'bundles' => ['nullable', 'array'],
             'bundles.*.id' => ['nullable', 'integer', 'exists:course_bundles,id'],
             'bundles.*.name' => ['nullable', 'string', 'max:64'],
@@ -685,6 +686,23 @@ class FeePlanController extends Controller
         }
 
         $validated['session_block_size'] = null;
+
+        // 國三期別才可開 5 月學費折半；年繳方案／其他年級一律關
+        $mayHalf = (bool) ($validated['may_half_tuition'] ?? false);
+        if ($isAnnualPackage || ! $mayHalf) {
+            $validated['may_half_tuition'] = false;
+        } else {
+            $gradeIdForMay = isset($validated['grade_level_id'])
+                ? (int) $validated['grade_level_id']
+                : 0;
+            $isGrade9 = $gradeIdForMay > 0 && GradeLevel::query()
+                ->whereKey($gradeIdForMay)
+                ->where(function ($q): void {
+                    $q->where('name', '國三')->orWhere('code', 9);
+                })
+                ->exists();
+            $validated['may_half_tuition'] = $isGrade9;
+        }
 
         // 各科教材費；方案 material_fee 取第一科（列表／舊邏輯相容）
         $rawMaterials = is_array($validated['course_material_fees'] ?? null)
@@ -873,6 +891,7 @@ class FeePlanController extends Controller
             'material_unit' => $plan->material_unit,
             'sort_order' => $plan->sort_order,
             'is_active' => $plan->is_active,
+            'may_half_tuition' => (bool) $plan->may_half_tuition,
             'list_label' => $plan->listPriceLabel(),
             'quarter_label' => $plan->quarterLabel(),
             'material_label' => $plan->materialLabel(),

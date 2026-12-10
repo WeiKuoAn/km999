@@ -491,6 +491,21 @@ class StudentController extends Controller
      */
     private function resolvePaymentGrade(Reconciliation $row, array $timeline, Student $student): array
     {
+        // 入帳快照優先：國二時收的帳，轉國三後仍歸國二
+        $snapshotGrade = is_string($row->grade_name) ? trim($row->grade_name) : '';
+        if ($snapshotGrade !== '') {
+            $matched = GradeLevel::query()
+                ->where('name', $snapshotGrade)
+                ->orderBy('sort_order')
+                ->first(['id', 'name', 'sort_order', 'code']);
+
+            return [
+                'key' => $matched !== null ? 'g'.$matched->id : 'n:'.$snapshotGrade,
+                'name' => $snapshotGrade,
+                'sort' => (int) ($matched?->sort_order ?? $matched?->code ?? 0),
+            ];
+        }
+
         $classroomGrade = $row->classroom?->gradeLevel;
         if ($classroomGrade !== null) {
             return [
@@ -1007,7 +1022,7 @@ class StudentController extends Controller
 
     /**
      * 將該學生所有「上課中」報名的學費，依新年級重新對應課程年級價。
-     * 已繳費的月份在學費袋是以 Reconciliation 快照顯示，因此不受此變更影響。
+     * 已繳費的月份以 Reconciliation 快照顯示，因此不受此變更影響。
      */
     private function repriceActiveEnrollmentsForGrade(Student $student): void
     {

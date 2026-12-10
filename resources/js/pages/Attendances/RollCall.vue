@@ -428,7 +428,7 @@ defineOptions({
                             </option>
                         </select>
                         <p class="mt-1 text-xs text-muted-foreground">
-                            此課程有多種時數方案，請依今日實際上課時數選擇（影響學費袋計費）。
+                            此課程有多種時數方案，請依今日實際上課時數選擇。
                         </p>
                     </dd>
                 </div>

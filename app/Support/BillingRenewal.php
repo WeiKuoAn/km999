@@ -456,6 +456,14 @@ final class BillingRenewal
         string $payCycle,
         bool $paidOnly = false,
     ): array {
+        // 年繳：下一期＝方案／年繳優惠整段（一次收費），不可切成 7–9 這類期別切片
+        if ($payCycle === 'annual') {
+            $annualPlan = self::nextAnnualPeriodPlan($student, $courseIds, $fallbackStart);
+            if ($annualPlan !== null) {
+                return $annualPlan;
+            }
+        }
+
         $span = self::monthSpan($payCycle);
         $fallback = Carbon::parse($fallbackStart)->startOfDay();
         $fallbackKey = (int) $fallback->year * 12 + (int) $fallback->month;
@@ -543,6 +551,116 @@ final class BillingRenewal
             'split' => $anyCustom || count(array_unique($startKeys)) > 1 || count(array_unique($monthSets)) > 1,
             'course_months' => $courseMonths,
             'months' => array_values($monthKeys),
+            'sessions' => $sessions,
+        ];
+    }
+
+    /**
+     * 年繳下一期：對齊年繳方案（或期別「開放年繳」）的完整起迄月。
+     *
+     * @param  list<int>  $courseIds
+     * @return array{
+     *   start_date:string,
+     *   split:bool,
+     *   course_months:array<int, list<string>>,
+     *   months:list<array{y:int,m:int}>,
+     *   sessions:list<array{date:string, course_id:int}>
+     * }|null
+     */
+    public static function nextAnnualPeriodPlan(
+        Student $student,
+        array $courseIds,
+        string $fallbackStart,
+    ): ?array {
+        $courseIds = array_values(array_unique(array_map('intval', $courseIds)));
+        sort($courseIds);
+        if ($courseIds === []) {
+            return null;
+        }
+
+        $fallback = Carbon::parse($fallbackStart)->startOfMonth();
+        $fallbackKey = (int) $fallback->year * 12 + (int) $fallback->month;
+
+        $startMonth = null;
+        $endMonth = null;
+        $endNextYear = false;
+
+        foreach (Grade9AnnualPackage::packagesForStudent($student) as $pack) {
+            if (! ($pack['ready'] ?? false)) {
+                continue;
+            }
+            $required = array_values(array_map('intval', $pack['required_course_ids'] ?? []));
+            sort($required);
+            if ($required !== $courseIds) {
+                continue;
+            }
+            $startMonth = (int) ($pack['start_month'] ?? 0);
+            $endMonth = (int) ($pack['end_month'] ?? 0);
+            $endNextYear = ! empty($pack['end_next_year']);
+            break;
+        }
+
+        if ($startMonth === null || $startMonth < 1 || $startMonth > 12 || $endMonth < 1 || $endMonth > 12) {
+            // 無剛好符合的年繳方案時，改用科目「開放年繳」起迄
+            $subjects = collect(EnrollmentPricing::subjectsForStudent($student))->keyBy('id');
+            foreach ($courseIds as $courseId) {
+                $subject = $subjects->get($courseId);
+                if (! is_array($subject) || empty($subject['allow_annual'])) {
+                    continue;
+                }
+                $startMonth = (int) ($subject['annual_start_month'] ?? 7);
+                $endMonth = (int) ($subject['annual_end_month'] ?? 6);
+                $endNextYear = ! empty($subject['annual_end_next_year']);
+                break;
+            }
+        }
+
+        if ($startMonth === null || $startMonth < 1 || $startMonth > 12 || $endMonth === null || $endMonth < 1 || $endMonth > 12) {
+            return null;
+        }
+
+        $startYear = (int) $fallback->year;
+        if ($startYear * 12 + $startMonth < $fallbackKey) {
+            $startYear++;
+        }
+
+        $yearMonths = CustomBillingPeriod::yearMonths(
+            $startYear,
+            $startMonth,
+            $endMonth,
+            $endNextYear,
+        );
+        if ($yearMonths === []) {
+            return null;
+        }
+
+        $labels = array_map(
+            fn (array $month): string => ((int) $month['y']).'-'.((int) $month['m']),
+            $yearMonths,
+        );
+        $startDate = sprintf('%04d-%02d-01', (int) $yearMonths[0]['y'], (int) $yearMonths[0]['m']);
+
+        $courseMonths = [];
+        foreach ($courseIds as $courseId) {
+            $courseMonths[$courseId] = $labels;
+        }
+
+        $sessions = [];
+        foreach ($courseIds as $courseId) {
+            foreach (self::defaultSessions($student, [$courseId], $startDate, 'annual', count($labels)) as $session) {
+                $sessions[] = $session;
+            }
+        }
+        usort(
+            $sessions,
+            fn (array $a, array $b): int => $a['date'] <=> $b['date'] ?: $a['course_id'] <=> $b['course_id']
+        );
+
+        return [
+            'start_date' => $startDate,
+            'split' => false,
+            'course_months' => $courseMonths,
+            'months' => $yearMonths,
             'sessions' => $sessions,
         ];
     }

@@ -59,6 +59,34 @@ test('users can not authenticate with invalid password', function () {
     $this->assertGuest();
 });
 
+test('inactive users cannot authenticate', function () {
+    $user = User::factory()->create([
+        'is_active' => false,
+    ]);
+
+    $response = $this->post(route('login.store'), [
+        'email' => $user->email,
+        'password' => 'password',
+    ]);
+
+    $this->assertGuest();
+    $response->assertSessionHasErrors('email');
+});
+
+test('inactive authenticated users are logged out on next request', function () {
+    $user = User::factory()->create([
+        'is_active' => true,
+    ]);
+
+    $this->actingAs($user);
+    $user->update(['is_active' => false]);
+
+    $response = $this->get(route('dashboard'));
+
+    $this->assertGuest();
+    $response->assertRedirect(route('login'));
+});
+
 test('users can logout', function () {
     $user = User::factory()->create();
 

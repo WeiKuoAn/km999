@@ -32,6 +32,7 @@ class FeePlan extends Model
         'material_unit',
         'sort_order',
         'is_active',
+        'may_half_tuition',
     ];
 
     protected function casts(): array
@@ -51,6 +52,7 @@ class FeePlan extends Model
             'session_block_size' => 'integer',
             'sort_order' => 'integer',
             'is_active' => 'boolean',
+            'may_half_tuition' => 'boolean',
         ];
     }
 

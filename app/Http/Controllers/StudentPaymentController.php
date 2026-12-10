@@ -13,6 +13,7 @@ use App\Models\Student;
 use App\Models\StudentMaterialPayment;
 use App\Models\User;
 use App\Support\BillingRenewal;
+use App\Support\CustomBillingPeriod;
 use App\Support\EnrollmentPricing;
 use App\Support\Grade9AnnualPackage;
 use App\Support\MaterialHalfYear;
@@ -88,7 +89,8 @@ class StudentPaymentController extends Controller
         $batchKeySql = "COALESCE(reconciliations.receipt_no, CONCAT('L:', {$payerKeySql}, ':', {$batchDateSql}, ':', {$payCycleSql}))";
         $studentCodeSql = 'COALESCE(students.student_code, reconciliations.student_code)';
         $studentNameSql = "COALESCE(students.name, reconciliations.student_name, '—')";
-        $gradeNameSql = "COALESCE(grade_levels.name, reconciliations.grade_name)";
+        // 優先用入帳時年級快照（轉檔後不可被現在年級蓋掉）
+        $gradeNameSql = "COALESCE(NULLIF(reconciliations.grade_name, ''), grade_levels.name)";
 
         $query = Reconciliation::query()
             ->leftJoin('students', 'students.id', '=', 'reconciliations.student_id')
@@ -1839,11 +1841,25 @@ class StudentPaymentController extends Controller
 
         $message = match (true) {
             $edit !== null => '已更新收款資料。',
-            $useGrade9Package => sprintf(
-                '已確認%s（7–12 月共 6 期，合計 %s，含教材）。',
-                $grade9Package['label'] ?? '國三年繳方案',
-                number_format((int) ($grade9Package['total'] ?? 0)),
-            ),
+            $useGrade9Package => (function () use ($grade9Package): string {
+                $startMonth = (int) ($grade9Package['start_month'] ?? 7);
+                $endMonth = (int) ($grade9Package['end_month'] ?? 12);
+                $endNextYear = ! empty($grade9Package['end_next_year']);
+                $periodCount = max(1, CustomBillingPeriod::monthCount($startMonth, $endMonth, $endNextYear));
+                $spanLabel = $startMonth === $endMonth && ! $endNextYear
+                    ? sprintf('%d 月', $startMonth)
+                    : ($endNextYear
+                        ? sprintf('%d–隔年 %d 月', $startMonth, $endMonth)
+                        : sprintf('%d–%d 月', $startMonth, $endMonth));
+
+                return sprintf(
+                    '已確認%s（%s共 %d 期，合計 %s，含教材）。',
+                    $grade9Package['label'] ?? '國三年繳方案',
+                    $spanLabel,
+                    $periodCount,
+                    number_format((int) ($grade9Package['total'] ?? 0)),
+                );
+            })(),
             default => '已確認收款並產生帳期。',
         };
         if (is_string($receiptNo) && $receiptNo !== '') {

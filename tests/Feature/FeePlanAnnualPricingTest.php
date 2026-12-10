@@ -64,6 +64,7 @@ function annualPlanPayload(AcademicYear $year, GradeLevel $grade, Course $course
         'group_name' => '數學科研',
         'pricing_group' => PricingGroup::CORE,
         'unit' => 'custom_period',
+        'plan_kind' => 'period',
         'per_course_periods' => false,
         'allow_annual' => true,
         'annual_start_month' => 7,

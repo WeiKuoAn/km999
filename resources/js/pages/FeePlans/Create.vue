@@ -31,6 +31,7 @@ const form = useForm<FeePlanFormData>({
     course_material_fees: {},
     sort_order: 0,
     is_active: true,
+    may_half_tuition: false,
     plan_kind: 'period',
     per_course_periods: false,
     allow_annual: false,
